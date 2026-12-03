@@ -11,6 +11,7 @@
              (the old "normalize" lines were on one line after a "--", so they never ran,
              and "CompletedDate <= @ToDate" dropped most of the last day).
    - No dates = yesterday (unchanged). Only this user's tasks when @UserId is given.
+   - Process 37 (and any id added to the IST list): dates are India days, date columns shown in IST.
    ===================================================================================== */
 -- STEP 1: this creates a SEPARATE copy (_v2) so you can test it next to the current one.
 -- STEP 2 (after testing): change the next line to  ALTER PROCEDURE [dbo].[sp_GetTasks_Export_User]  and run again.
@@ -29,13 +30,30 @@ BEGIN
     SET NOCOUNT ON;
 
     ------------------------------------------------------------
-    -- 0. Dates - same as before: missing date = yesterday;
-    --    range = [FromDate 00:00, day after ToDate 00:00)
+    -- 0. Dates. Task times are stored in server time (US Central).
+    --    Processes in the IST list get whole IST days instead:
+    --    picked dates are India dates, and the date columns are shown in IST.
     ------------------------------------------------------------
-    IF @FromDate IS NULL SET @FromDate = DATEADD(DAY, -1, CAST(GETDATE() AS DATE));
-    IF @ToDate   IS NULL SET @ToDate   = DATEADD(DAY, -1, CAST(GETDATE() AS DATE));
+    DECLARE @UseIST BIT = CASE WHEN @ProcessId IN (37) THEN 1 ELSE 0 END;   -- add more ids here
+
+    DECLARE @Today DATE = CASE WHEN @UseIST = 1
+                               THEN CAST(SYSDATETIMEOFFSET() AT TIME ZONE 'India Standard Time' AS DATE)
+                               ELSE CAST(GETDATE() AS DATE) END;
+
+    -- missing date = yesterday (in IST for IST processes)
+    IF @FromDate IS NULL SET @FromDate = DATEADD(DAY, -1, @Today);
+    IF @ToDate   IS NULL SET @ToDate   = DATEADD(DAY, -1, @Today);
     SET @FromDate = CAST(CAST(@FromDate AS DATE) AS DATETIME);
     SET @ToDate   = DATEADD(DAY, 1, CAST(CAST(@ToDate AS DATE) AS DATETIME));
+
+    -- IST midnight -> the same moment on the server (Central) clock; handles US daylight saving
+    IF @UseIST = 1
+    BEGIN
+        SET @FromDate = CAST(CAST(@FromDate AS DATETIME2) AT TIME ZONE 'India Standard Time'
+                             AT TIME ZONE 'Central Standard Time' AS DATETIME);
+        SET @ToDate   = CAST(CAST(@ToDate   AS DATETIME2) AT TIME ZONE 'India Standard Time'
+                             AT TIME ZONE 'Central Standard Time' AS DATETIME);
+    END
 
     DECLARE @FieldSQL   NVARCHAR(MAX) = N'';
     DECLARE @SQL        NVARCHAR(MAX) = N'';
@@ -531,10 +549,10 @@ BEGIN
                 t.Status,
                 t.AssignedUserId,
                 u.Username                              AS AssignedUserName,
-                CONVERT(DATE, t.AssignedDate)           AS AssignedDate,
-                CONVERT(DATE, t.CompletedDate)          AS CompletedDate,
-                CONVERT(DATE, t.CreatedDate)            AS CreatedDate,
-                t.ModifiedDate,
+                CONVERT(DATE, CASE WHEN @UseIST = 1 THEN CAST(CAST(t.AssignedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.AssignedDate END)           AS AssignedDate,
+                CONVERT(DATE, CASE WHEN @UseIST = 1 THEN CAST(CAST(t.CompletedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.CompletedDate END)          AS CompletedDate,
+                CONVERT(DATE, CASE WHEN @UseIST = 1 THEN CAST(CAST(t.CreatedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.CreatedDate END)            AS CreatedDate,
+                CASE WHEN @UseIST = 1 THEN CAST(CAST(t.ModifiedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.ModifiedDate END AS ModifiedDate,
                 ' + @TaskDataSQL  + N'                  AS TaskData,
                 ' + @ColSelectSQL + N'
             FROM        #NormalizedData nd
@@ -628,10 +646,10 @@ BEGIN
                 t.Status,
                 t.AssignedUserId,
                 u.Username                          AS AssignedUserName,
-                CONVERT(DATE, t.AssignedDate)       AS AssignedDate,
-                CONVERT(DATE, t.CompletedDate)      AS CompletedDate,
-                CONVERT(DATE, t.CreatedDate)        AS CreatedDate,
-                t.ModifiedDate
+                CONVERT(DATE, CASE WHEN @UseIST = 1 THEN CAST(CAST(t.AssignedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.AssignedDate END)       AS AssignedDate,
+                CONVERT(DATE, CASE WHEN @UseIST = 1 THEN CAST(CAST(t.CompletedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.CompletedDate END)      AS CompletedDate,
+                CONVERT(DATE, CASE WHEN @UseIST = 1 THEN CAST(CAST(t.CreatedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.CreatedDate END)        AS CreatedDate,
+                CASE WHEN @UseIST = 1 THEN CAST(CAST(t.ModifiedDate AS DATETIME2) AT TIME ZONE ''Central Standard Time'' AT TIME ZONE ''India Standard Time'' AS DATETIME2) ELSE t.ModifiedDate END AS ModifiedDate
             FROM        #JsonData jd
             INNER JOIN  #Ids i               ON i.ProcessDataId = jd.ProcessDataId
             INNER JOIN  dbo.Tasks t  WITH (NOLOCK) ON t.TaskId = i.TaskId
@@ -645,8 +663,9 @@ BEGIN
     ------------------------------------------------------------
     EXEC sp_executesql
         @SQL,
-        N'@ProcessId INT',
-        @ProcessId = @ProcessId;
+        N'@ProcessId INT, @UseIST BIT',
+        @ProcessId = @ProcessId,
+        @UseIST    = @UseIST;
 
 END
 GO
