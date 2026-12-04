@@ -1,0 +1,334 @@
+most of the manual transactions ops posts in Recon are caused upstream, in the interfaces and the DBK 3.x validation, or on the client's side. Recon is where those problems surface, not where they start. That matters for the VP escalation, because a faster, cleaner Recon alone won't stop the manual posting.
+
+What's driving the manual transactions
+#	Issue	Clients	Owner	Fixable by us?
+1	Duplicate transactions rejected by the DBK 3.x validation. For example, −$20, +$20, −$20: the third one is rejected as a duplicate, so ops force-release it or post it by hand.	Most clients; Bassett and Garnet confirmed so far	Dev, through a ticket approved by Jerry	Yes. A per-client "allow duplicates" setting.
+2	PBS sends two files, a main file and an update file. If duplicates are allowed for PBS, the update file's repeats get posted twice.	PBS (the largest share of manual postings)	Dev	Yes. A separate interface for the file that should allow duplicates, or a rule based on the file name.
+3	Garnet: the update file isn't processed. Only about 20% of transactions come through.	Garnet	Shabna's team, waiting on client services	Blocked on an approval, then interface work.
+4	UPMC adjustments are rejected. The interface was built for payments only, and the client sends adjustments in the same file.	UPMC	Interface team, waiting on client services (Larry)	Blocked on an approval.
+5	Dignity: the interface checks only sequence 99. If 99 is closed it posts nothing, even when sequence 1 or 2 is still open.	Dignity (escalated to David)	Interface team	Yes, once approved: post to the open sequence.
+6	Some clients send no transaction file at all, so ops check the client's system and post by hand.	Several	Client services	No.
+7	The placement amount is wrong at the client, so ops post the difference to match.	A few	Client side	No. Automating it would post wrong money at scale.
+
+Point 5 is the same sequence problem Priya raised for UPMC, just in the interface instead of Recon. In both places, the system decides open or closed from sequence 99, while the account actually lives on sequence 1–3. In Recon we've made that a per-client setting (Recon_ClientRules). The natural next option there is "open if any sequence is open", which is exactly Dignity's rule. Worth proposing that the interface and Recon use the same per-client sequence rule, so they can't disagree.
+
+Be careful with the storage cleanup
+
+The call ended with a plan to delete Recon data older than one month to free space. If that includes Recon_Store in DBK_Recon, a flat "older than one month" rule would delete the latest file of any client that sends files monthly or less often. Recon would then call every one of that client's active accounts Active in System: a huge false spike, the same risk we avoided in the purge. Use the purge script's rule instead: delete older data, but always keep each client's latest file. Yesterday's dry run found two clients whose latest file was older than the cutoff.
+
+If they mean the DoppelBock source or error store (the 27 GB), that's a separate database, and a one-month rule there doesn't affect recon results. Clarify which store is meant before anything is deleted.
+
+Suggested next steps
+Duplicates (#1, #2): collect the confirmed client list from Madan Nagesh's call, raise a ticket for Jerry's approval, and design the PBS split by file name or a separate interface. This is the biggest reduction in manual postings and it's fully in dev's hands.
+Dignity and UPMC sequences (#5, Priya's #1/#4): propose one shared per-client sequence rule for the interface and Recon.
+Track why each manual transaction is posted. If the Recon app asks for a short reason code when ops post (duplicate rejected, file not processed, client placement wrong, and so on), we'll have real numbers per cause instead of call notes. That's also the evidence to bring back to the VP.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Configurable Recon Engine — Design
+2 Dec 2026 · @Niv
+The Configurable Recon Engine replaces the uSP_RULES chain with a separate app. Every step and every condition in today's stored procedures becomes configuration set per client, per system and per bucket. File intake stays on DoppelBock interfaces, and the app adds manual upload on top.
+Why
+Today every recon rule lives inside stored procedures. Each client exception and each status change means a SQL change, a deployment and a fresh risk of breaking other clients.
+• Rules are hardcoded per client. AHMEDP, AHCANP, UPMC, UnitedWestlabs, ZOOMCARE, PBS and SBH each have their own branch or SP, mixed into one chain.
+• Status logic is fixed. Closed and pre-closed codes, and which insurance sequence's status counts, are written into the SQL. They can't be set per bucket or per client.
+• The job is fragile. The chain runs every 2 hours over all clients together. It sometimes deadlocks, runs for 12 hours and has to be stopped by hand.
+• No one can see why an account landed in a bucket. The reasoning is buried in joins, so ops can't check or challenge it.
+• Only developers can change anything. Ops and client teams wait on a SQL release for every adjustment.
+The current Recon app and its job stay exactly as they are. The new engine runs alongside it as a faster, configurable process, client by client, and takes over a client only once ops confirm its results.
+What UPMC already shows
+Priya's earlier UPMC review found four wrong results. Each one traces to a rule that is hardcoded today and would be a setting in the new engine.
+Finding
+Cause in today's SP
+Setting that fixes it
+Closed accounts with a balance mismatch land in Out of Balance instead of Not Active in System
+The Out of Balance rule checks the account Status only; UPMC's closure lives in SEQ1Status
+Status source per client and bucket: sequence 1 for UPMC
+Active accounts of one UPMC sub-client (ER, OF, EPIC, Bridges) show as closed or Active in System when that sub-client's file is absent
+Active in System compares the whole UPMC inventory against whatever files arrived
+Compare scope: only sub-clients whose file is present in the cycle
+Not in System results are wrong
+Likely many files per cycle with no file set or sub-client scope
+File sets per sub-client, plus a grace period that actually runs
+Status was read from sequence 99
+Wrong sequence for an insurance client
+Sequence setting: 99 = self pay; 1, 2 or 3 per insurance client
+Ops are also losing desktop Excel access, and online Excel lacks the formulas and macros their templates use. The new app therefore has to let users filter, work and post accounts in its own grids, with export for the cases that still need it.
+How it fits
+DoppelBock keeps loading files. When an import finishes, the engine runs for that one client, using the client's configuration and the system snapshot, and writes results the team works in the app.
+The pipeline
+The engine runs the same steps as today's SP chain, but each step reads its behaviour from configuration and runs for one client at a time. Small per-client runs replace one big run over everyone, which is what removes the 12-hour runs and the deadlocks.
+Step
+What the SPs do today
+What becomes configurable
+1. Receive files
+DoppelBock interface loads files into Recon_Store
+Interface and file set per client and sub-client; manual upload from the app
+2. Set the scope
+Changed records from Recon_Sys_Store_LatestRecords, plus full scans for some clients
+Incremental or full per client; which sub-clients are in this cycle
+3. Pick the latest record
+Latest ReconFileId per account
+Latest file wins, or a file set treated as one snapshot
+4. Load the system side
+Recon_SysRecord from Artiva
+Fields to pull (balance, account status, sequence statuses (99, 1, 2, 3)), which accounts (active, closed, both)
+5. Match
+AccountNumber + ClientId + SystemId, with an AR-prefix exception for AHMEDP/AHCANP
+Match key per client: account number, a key pattern, MRN, or Connance account ID
+6. Classify
+Five separate rule blocks
+Each bucket's conditions (presence, balance, status group, sequence, filters)
+7. Write results
+Insert new, reset unworked, update variance, increment RCount
+Duplicate key, when to re-raise a closed item, RCount behaviour
+8. Auto-resolve
+Close or inactivate on zero variance, later transactions, closed status, negative-pay hold
+Each lifecycle rule on or off per client, with its conditions and target status
+9. Summarise
+Usp_UpsertReconSummary_Pivot
+Runs automatically per client after each run
+Three triggers start a run: a DoppelBock import completing for that client, a user clicking Run now, or a schedule as a fallback.
+Configuration model
+Configuration works in layers: a global template holds the default rules, a system layer sets status codes for HC and RM, and a client or sub-client layer overrides only what differs. Most clients need no overrides at all.
+Setting
+What it holds
+Example
+Client profile
+Client ID, system, interfaces, sub-clients, incremental or full scope
+UPMC: system HC; sub-clients ER, OF, EPIC, Bridges
+Field mapping
+Account Number, Client ID, System, Balance, Status, Connance account ID, MRN
+Read from the DoppelBock interface mapping, not re-entered
+Match key
+How a client account is matched to Artiva
+Account number; AR{RecId}-{AccountNumber}; MRN; Connance account ID
+Status groups
+Named sets of status codes per system
+Closed: CLOSED, COMPLETE, CNFBADDEBT (HC), ARINACTCANCEL (RM); Pre-closed: PRECLOSE, IPRECLOSE
+Sequence rule
+Which insurance sequence's status to read, and how to combine several
+Self pay: sequence 99; UPMC: sequence 1; or "closed if all of 1–3 are closed"
+Bucket rules
+The conditions for each of the five buckets
+See The five buckets as configuration
+Lifecycle rules
+When a result is closed, inactivated, put in grace or reopened
+Inactivate when a transaction posts after the file date, unless a task is open
+Result policy
+Duplicate key, re-raise after close, grace days, balance tolerance
+Grace period of 5 days for Not in System
+Script hook
+Optional C# for a case configuration can't express
+SBH EPIC special condition
+Rules are built from fixed building blocks: presence, balance comparison, status group, sequence, filters and exclusions. Admins pick and combine them on screen and never write SQL. The engine turns them into set-based SQL, so a run stays fast even on a million accounts.
+Insurance sequences and status groups
+Every status check in every bucket names two things: which status it reads and which status group counts. Today both are fixed in the SQL; here both are settings.
+Sequences. Artiva statuses live only in Recon_SysRecord, one per sequence: 99 is self pay, and 1, 2 and 3 are insurances. Which sequence to read depends on the client: self-pay interfaces and clients use 99, insurance clients use 1, 2 or 3. A bucket's status source can be:
+• the account-level status;
+• one sequence, such as sequence 1 for UPMC;
+• a combination of sequences: any one closed, all closed, or the lowest open sequence.
+Status groups. Codes are grouped once per system and reused everywhere:
+Group
+HC codes
+RM codes
+Closed
+CLOSED, COMPLETE, CNFBADDEBT
+ARINACTCANCEL
+Pre-closed
+PRECLOSE, IPRECLOSE
+to confirm
+New groups can be added (for example "On hold"), and a client can override a group's codes. Each bucket then chooses how a group applies to it. For example, Out of Balance excludes Closed, while Active in System might exclude both Closed and Pre-closed.
+The five buckets as configuration
+Each bucket is a rule made of building blocks. Below are the global defaults, matching today's logic and Priya's corrections; any client can override any line.
+Bucket
+Presence
+Balance
+Status condition
+Scope and filters
+In System Balanced
+In client file and in Artiva
+Client − Artiva = 0 (tolerance configurable)
+Not in Closed
+Active file rows only
+Out of Balance
+In client file and in Artiva
+Client − Artiva ≠ 0
+Not in Closed, on the configured status source
+Active file rows only
+Not Active in System
+In client file and in Artiva
+Any
+In Closed, on the configured status source
+Active file rows only
+Not in System
+In client file only
+Any
+n/a
+After the grace period (default 5 days)
+Active in System
+In Artiva only
+Any
+Not in Closed or Pre-closed
+Only sub-clients whose file is present in the cycle
+Rules are evaluated in this order, and each account lands in exactly one bucket. Because Not Active in System is checked on the same status source as Out of Balance, a closed account with a mismatch can no longer fall into Out of Balance (UPMC finding 1). Every result records the rule and version that placed it, so ops can see why an account is in a bucket.
+Client rules moved to configuration
+Every client branch in today's SPs becomes a few override lines on that client's profile, with no code.
+Client
+Hardcoded today
+Override in the new engine
+AHMEDP, AHCANP
+Match on 'AR' + RecId + '-' + AccountNumber; Connance account ID
+Match key pattern AR{RecId}-{AccountNumber} or Connance account ID
+UPMC (UPMCMG, UPMCPAS)
+SEQ1Status instead of Status; accounts like %AR%; exclude IPRECLOSE and PRECLOSE
+Status source = sequence 1; account filter; Pre-closed group excluded
+UPMC sub-clients
+One inventory compared against partial files
+Sub-clients ER, OF, EPIC, Bridges, each with its own file set and scope
+UnitedWestlabs
+Active in System matched on MedicalRecord
+Match key = MRN for that bucket
+ZOOMCARE
+Not in System checked against full tables
+Scope = full
+PBS
+Excluded from one auto-inactivate rule
+That lifecycle rule switched off
+MGMC, NHMC, SJHMC
+Excluded from Active in System
+Active in System switched off
+SBH (EPIC)
+Separate special-condition SP
+Overrides where possible; a script hook for anything else
+A new client becomes a profile created from the template, plus whatever overrides it needs.
+Script hooks for special cases
+When configuration can't express a rule, a client can attach a C# script at a fixed point in the pipeline, using the same reflection approach DoppelBock already uses for interface scripts.
+• Fixed hook points: before matching (to transform keys), after classification (to move accounts between buckets), and after results are written.
+• Set-based input and output. A script receives the staged rows for one client run and returns changes. It never writes to Recon_Results directly, so the engine still applies its result and lifecycle rules.
+• Controlled like code. Scripts are versioned, reviewed by a developer, have a time limit, and run in dry runs before going live.
+• Last resort. Each script is reviewed every quarter. A pattern that shows up in more than one client becomes a new building block instead.
+File processing from the app
+The app doesn't rebuild file intake. It reuses DoppelBock, which already watches paths, maps the fields and loads every file format into the database.
+• Automatic. A client drops files in the watched path. DoppelBock imports them through the client's interface, and when the import completes (a new DataImportRun) the engine starts a recon for that client.
+• Manual upload. A user picks the client and uploads one or more files in the app. The app places them in that interface's watched path, or calls DoppelBock directly if it exposes a way to, and shows import progress followed by recon progress.
+• One interface per format. As today, the 12 clients that share a file format share one interface. The client profile records which interface and file pattern belong to each client and sub-client.
+• Mapping stays in DoppelBock. Its 4–5 fields (account number, client ID, system, and Connance account ID where needed) are read by the engine, not entered twice.
+• File set check. Before a recon starts, the app shows which expected files arrived for each sub-client, so a missing UPMC Bridges file, for example, is visible instead of producing wrong closures.
+Safety: versions, dry runs, diffs
+No configuration change reaches live results until a dry run shows exactly what it would change and someone approves it.
+• Versions. Every save creates a new version of the client's configuration: draft, then tested, then live. Rolling back means picking an earlier version.
+• Dry run. A draft runs against the client's real data into a sandbox, without touching live results.
+• Diff. The dry run shows how many accounts move between buckets and which ones, for example "312 accounts move from Out of Balance to Not Active in System."
+• Approval. A lead (such as Priya for her clients) approves before a version goes live.
+• Audit. Every change, approval and run is recorded with who, when and which version.
+Screens
+Screen
+Who uses it
+What it does
+Run console
+Ops
+Upload files or click Run now per client; live progress by step; history of runs
+Results workspace
+Ops
+Bucket counts and dollars per client and sub-client; filter, sort and group like Excel; post, activate or deactivate in bulk; export
+Account detail
+Ops
+Client vs Artiva side by side, sequence statuses, transaction history, the rule that placed it
+Client profiles
+Leads, admins
+Interfaces, sub-clients, scope, match key, overrides
+Status groups and sequences
+Admins
+Status codes per system and group; sequence rules
+Bucket and lifecycle rules
+Leads, admins
+Build rules from building blocks; see the generated logic in plain words
+Dry run and diff
+Leads
+Test a draft and approve or reject it
+Audit log
+Admins
+Every configuration change, approval and run
+The results workspace is built for the loss of desktop Excel: saved filters, grouping, totals and bulk actions in the app, with export to Excel or CSV when it's still needed.
+Migration: UPMC first
+UPMC is the pilot client, worked with Priya. Each later client then follows the same path, about a week each, aiming to cover most clients within a month of the pilot.
+1.  Understand the daily work. Talk with Priya and her team about what they do in a day on recon, where the time goes and what is pending, before building anything.
+2.  Encode today's logic as the global template. Reproduce the current SPs as configuration and confirm the engine matches today's results for a client with no known issues.
+3.  UPMC pilot. Set up the UPMC profile with its sub-clients, sequence 1 and file sets. Apply Priya's four findings as overrides. Run alongside the current app and compare results account by account.
+4.  Priya signs off. The UPMC results move into the new app once she confirms them.
+5.  Client by client. Repeat for each client, starting with the busiest ones. The current app keeps running untouched until every client has moved.
+6.  Retire the job. Switch off uSP_RULES only when no client depends on it.
+Upstream causes of manual postings
+Most manual transactions ops post in Recon are caused upstream, in the interfaces, the DBK 3.x validation or at the client. Recon is where these problems surface, so a faster, cleaner Recon alone will not stop the manual posting. Source: ops review call, 3 December 2026.
+#
+Issue
+Clients
+Owner
+Fixable by us?
+1
+Duplicate transactions rejected by the DBK 3.x validation (for example −$20, +$20, −$20: the third is rejected), so ops force-release or post by hand
+Most clients; Bassett and Garnet confirmed
+Dev, ticket approved by Jerry
+Yes: per-client "allow duplicates" setting
+2
+PBS sends a main file and an update file; allowing duplicates for PBS would post the update file's repeats twice
+PBS (largest share of manual postings)
+Dev
+Yes: separate interface, or a rule by file name
+3
+Update file not processed; only about 20% of transactions come through
+Garnet
+Shabna's team, waiting on client services
+Blocked on approval, then interface work
+4
+Adjustments rejected: interface built for payments only, client sends both in one file
+UPMC
+Interface team, waiting on client services (Larry)
+Blocked on approval
+5
+Interface checks only sequence 99; posts nothing when 99 is closed even if sequence 1 or 2 is open
+Dignity (escalated to David)
+Interface team
+Yes, once approved: post to the open sequence
+6
+No transaction file sent; ops check the client system and post by hand
+Several
+Client services
+No
+7
+Placement amount wrong at the client; ops post the difference
+A few
+Client side
+No: automating it would post wrong money at scale
+Sequences: item 5 is the same problem Priya raised for UPMC, in the interface instead of Recon. Recon now has a per-client sequence setting (Recon_ClientRules); the next option there is "open if any sequence is open", which is Dignity's rule. The interface and Recon should share one per-client sequence rule so they cannot disagree.
+Storage cleanup: a flat "delete Recon data older than one month" rule on Recon_Store would remove the latest file of clients that send monthly or less often, and Recon would then flag all their active accounts as Active in System. Any purge must keep each client's latest file. A one-month rule on the DoppelBock source or error store does not affect recon results; confirm which store is meant before deleting.
+Next steps:
+1.  Collect the confirmed duplicate-client list and raise the ticket for Jerry's approval; design the PBS split by file name or a separate interface. This is the biggest reduction in manual postings and fully in dev's hands.
+2.  Propose one shared per-client sequence rule for the interface and Recon (Dignity, UPMC).
+3.  Ask for a short reason code whenever ops post a manual transaction in Recon (duplicate rejected, file not processed, client placement wrong, other), so each cause is measured rather than reported from calls.
+Open questions
+For Priya (Friday call):
+[ ] What does the team do on recon in a day, which steps take the most time, and what is pending today?
+[ ] How are transactions decided and posted today? Which reports are used to check them, and which report is showing wrong results?
+[ ] For UPMC, which sub-clients send which files, and how often?
+[ ] For each bucket, which sequence's status should count, and does Pre-closed count as closed?
+[ ] Which Excel steps and macros must the app replace?
+For the team:
+[ ] Are balances also held per sequence, or only statuses?
+[ ] Can DoppelBock be called from the app to import a file, or only through the watched path?
+[ ] Does DoppelBock signal when an import completes, or should the engine watch DataImportRun?
+[ ] Which clients use the Connance account ID, and how is it matched?
+[ ] Who owns configuration changes for each client: leads, admins, or developers?
