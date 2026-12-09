@@ -10,7 +10,9 @@
    - Dates:  @FromDate = start of that day, @ToDate = whole last day included
              (the old "normalize" lines were on one line after a "--", so they never ran,
              and "CompletedDate <= @ToDate" dropped most of the last day).
-   - NULL dates still mean "no date filter", as before.
+   - JSON values are escaped with STRING_ESCAPE (quotes, backslashes, line breaks, tabs in
+     Comments etc. used to break the TaskData JSON -> export-direct crashed).
+   - No dates at all = last 30 days (was: whole history, which is what times out).
    ===================================================================================== */
 -- STEP 1: this creates a SEPARATE copy (_v2) so you can test it next to the current one.
 -- STEP 2 (after testing): change the next line to  ALTER PROCEDURE [dbo].[sp_GetTasks_Export]  and run again.
@@ -32,6 +34,14 @@ BEGIN
     ------------------------------------------------------------
     IF @FromDate IS NOT NULL SET @FromDate = CAST(CAST(@FromDate AS DATE) AS DATETIME);
     IF @ToDate   IS NOT NULL SET @ToDate   = DATEADD(DAY, 1, CAST(CAST(@ToDate AS DATE) AS DATETIME));
+
+    -- No dates picked in the export screen: last 30 days up to and including today
+    -- (exporting the whole history of a big process can't finish in the app's 30 seconds)
+    IF @FromDate IS NULL AND @ToDate IS NULL
+    BEGIN
+        SET @ToDate   = DATEADD(DAY, 1, CAST(CAST(GETDATE() AS DATE) AS DATETIME));
+        SET @FromDate = DATEADD(DAY, -30, @ToDate);
+    END
 
     DECLARE @FieldSQL   NVARCHAR(MAX) = N'';
     DECLARE @SQL        NVARCHAR(MAX) = N'';
@@ -269,23 +279,23 @@ BEGIN
         BEGIN
             SET @TaskDataSQL = N'
                 ''{"Client Name":''
-                + CASE WHEN nd.ClientName     IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.ClientName,     ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.ClientName     IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.ClientName, ''json'') + ''"'' END
                 + '',"Worklist":''
-                + CASE WHEN nd.Worklist       IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Worklist,       ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Worklist       IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Worklist, ''json'') + ''"'' END
                 + '',"Ticket#":''
-                + CASE WHEN nd.TicketNumber   IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TicketNumber,   ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TicketNumber   IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TicketNumber, ''json'') + ''"'' END
                 + '',"Online/Call":''
-                + CASE WHEN nd.OnlineCall     IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.OnlineCall,     ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.OnlineCall     IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.OnlineCall, ''json'') + ''"'' END
                 + '',"Work Date":''
                 + CASE WHEN t.CompletedDate IS NULL THEN ''null'' ELSE ''"'' + CONVERT(VARCHAR(10), t.CompletedDate, 121) + ''"'' END
                 + '',"Agent Name":''
-                + CASE WHEN u.Username        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.Username,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.Username        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.Username, ''json'') + ''"'' END
                 + '',"HARP Code":''
-                + CASE WHEN u.HARPCode        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.HARPCode,      ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.HARPCode        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.HARPCode, ''json'') + ''"'' END
                 + '',"Status Code":''
-                + CASE WHEN nd.StatusCode     IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.StatusCode,     ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.StatusCode     IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.StatusCode, ''json'') + ''"'' END
                 + '',"Type of Follow-up":''
-                + CASE WHEN nd.TypeOfFollowUp IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TypeOfFollowUp, ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TypeOfFollowUp IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TypeOfFollowUp, ''json'') + ''"'' END
                 + ''}''';
 
             SET @ColSelectSQL = N'
@@ -307,25 +317,25 @@ BEGIN
         BEGIN
             SET @TaskDataSQL = N'
                 ''{"Client Name":''
-                + CASE WHEN nd.ClientName          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.ClientName,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.ClientName          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.ClientName, ''json'') + ''"'' END
                 + '',"Worklist":''
-                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Worklist,            ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Worklist, ''json'') + ''"'' END
                 + '',"Ticket#":''
-                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TicketNumber,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TicketNumber, ''json'') + ''"'' END
                 + '',"Online/Call":''
-                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.OnlineCall,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.OnlineCall, ''json'') + ''"'' END
                 + '',"Last Billed IC or Insurance Name":''
-                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.LastBilledInsurance, ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.LastBilledInsurance, ''json'') + ''"'' END
                 + '',"Work Date":''
                 + CASE WHEN t.CompletedDate IS NULL THEN ''null'' ELSE ''"'' + CONVERT(VARCHAR(10), t.CompletedDate, 121) + ''"'' END
                 + '',"Agent Name":''
-                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.Username,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.Username, ''json'') + ''"'' END
                 + '',"HARP Code":''
-                + CASE WHEN u.HARPCode IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.HARPCode,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.HARPCode IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.HARPCode, ''json'') + ''"'' END
                 + '',"Status Code":''
-                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.StatusCode,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.StatusCode, ''json'') + ''"'' END
                 + '',"Type of Follow-up":''
-                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TypeOfFollowUp,      ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TypeOfFollowUp, ''json'') + ''"'' END
                 + ''}''';
 
             SET @ColSelectSQL = N'
@@ -348,25 +358,25 @@ BEGIN
         BEGIN
             SET @TaskDataSQL = N'
                 ''{"Worklist":''
-                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Worklist,            ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Worklist, ''json'') + ''"'' END
                 + '',"Ticket#":''
-                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TicketNumber,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TicketNumber, ''json'') + ''"'' END
                 + '',"Balance":''
-                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Balance,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Balance, ''json'') + ''"'' END
                 + '',"Online/Call":''
-                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.OnlineCall,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.OnlineCall, ''json'') + ''"'' END
                 + '',"Last Billed IC or Insurance Name":''
-                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.LastBilledInsurance, ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.LastBilledInsurance, ''json'') + ''"'' END
                 + '',"Work Date":''
                 + CASE WHEN t.CompletedDate IS NULL THEN ''null'' ELSE ''"'' + CONVERT(VARCHAR(10), t.CompletedDate, 121) + ''"'' END
                 + '',"Agent Name":''
-                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.Username,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.Username, ''json'') + ''"'' END
                 + '',"HARP Code":''
-                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.HARPCode,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.HARPCode, ''json'') + ''"'' END
                 + '',"Status Code":''
-                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.StatusCode,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.StatusCode, ''json'') + ''"'' END
                 + '',"Type of Follow-up":''
-                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TypeOfFollowUp,      ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TypeOfFollowUp, ''json'') + ''"'' END
                 + ''}''';
 
             SET @ColSelectSQL = N'
@@ -389,27 +399,27 @@ BEGIN
         BEGIN
             SET @TaskDataSQL = N'
                 ''{"Client Name":''
-                + CASE WHEN nd.ClientName          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.ClientName,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.ClientName          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.ClientName, ''json'') + ''"'' END
                 + '',"Worklist":''
-                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Worklist,            ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Worklist, ''json'') + ''"'' END
                 + '',"Ticket#":''
-                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TicketNumber,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TicketNumber, ''json'') + ''"'' END
                 + '',"Balance":''
-                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Balance,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Balance, ''json'') + ''"'' END
                 + '',"Online/Call":''
-                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.OnlineCall,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.OnlineCall, ''json'') + ''"'' END
                 + '',"Last Billed IC or Insurance Name":''
-                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.LastBilledInsurance, ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.LastBilledInsurance, ''json'') + ''"'' END
                 + '',"Work Date":''
                 + CASE WHEN t.CompletedDate IS NULL THEN ''null'' ELSE ''"'' + CONVERT(VARCHAR(10), t.CompletedDate, 121) + ''"'' END
                 + '',"Agent Name":''
-                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.Username,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.Username, ''json'') + ''"'' END
                 + '',"HARP Code":''
-                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.HARPCode,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.HARPCode, ''json'') + ''"'' END
                 + '',"Status Code":''
-                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.StatusCode,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.StatusCode, ''json'') + ''"'' END
                 + '',"Type of Follow-up":''
-                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TypeOfFollowUp,      ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TypeOfFollowUp, ''json'') + ''"'' END
                 + ''}''';
 
             SET @ColSelectSQL = N'
@@ -433,29 +443,29 @@ BEGIN
         BEGIN
             SET @TaskDataSQL = N'
                 ''{"Client Name":''
-                + CASE WHEN nd.ClientName          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.ClientName,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.ClientName          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.ClientName, ''json'') + ''"'' END
                 + '',"Worklist":''
-                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Worklist,            ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Worklist, ''json'') + ''"'' END
                 + '',"Ticket#":''
-                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TicketNumber,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TicketNumber, ''json'') + ''"'' END
                 + '',"Balance":''
-                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Balance,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Balance, ''json'') + ''"'' END
                 + '',"Online/Call":''
-                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.OnlineCall,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.OnlineCall, ''json'') + ''"'' END
                 + '',"Last Billed IC or Insurance Name":''
-                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.LastBilledInsurance, ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.LastBilledInsurance, ''json'') + ''"'' END
                 + '',"Work Date":''
                 + CASE WHEN t.CompletedDate IS NULL THEN ''null'' ELSE ''"'' + CONVERT(VARCHAR(10), t.CompletedDate, 121) + ''"'' END
                 + '',"Agent Name":''
-                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.Username,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.Username, ''json'') + ''"'' END
                 + '',"HARP Code":''
-                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.HARPCode,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.HARPCode, ''json'') + ''"'' END
                 + '',"Error Code New":''
-                + CASE WHEN nd.ErrorCodeNew        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.ErrorCodeNew,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.ErrorCodeNew        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.ErrorCodeNew, ''json'') + ''"'' END
                 + '',"Status Code":''
-                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.StatusCode,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.StatusCode, ''json'') + ''"'' END
                 + '',"Type of Follow-up":''
-                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TypeOfFollowUp,      ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TypeOfFollowUp, ''json'') + ''"'' END
                 + ''}''';
 
             SET @ColSelectSQL = N'
@@ -480,25 +490,25 @@ BEGIN
         BEGIN
             SET @TaskDataSQL = N'
                 ''{"Worklist":''
-                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Worklist,            ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Worklist            IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Worklist, ''json'') + ''"'' END
                 + '',"Ticket#":''
-                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TicketNumber,        ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TicketNumber        IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TicketNumber, ''json'') + ''"'' END
                 + '',"Balance":''
-                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.Balance,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.Balance             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.Balance, ''json'') + ''"'' END
                 + '',"Online/Call":''
-                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.OnlineCall,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.OnlineCall          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.OnlineCall, ''json'') + ''"'' END
                 + '',"Last Billed IC or Insurance Name":''
-                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.LastBilledInsurance, ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.LastBilledInsurance IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.LastBilledInsurance, ''json'') + ''"'' END
                 + '',"Work Date":''
                 + CASE WHEN t.CompletedDate IS NULL THEN ''null'' ELSE ''"'' + CONVERT(VARCHAR(10), t.CompletedDate, 121) + ''"'' END
                 + '',"Agent Name":''
-                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.Username,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.Username             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.Username, ''json'') + ''"'' END
                 + '',"HARP Code":''
-                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(u.HARPCode,             ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN u.HARPCode             IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(u.HARPCode, ''json'') + ''"'' END
                 + '',"Status Code":''
-                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.StatusCode,          ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.StatusCode          IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.StatusCode, ''json'') + ''"'' END
                 + '',"Type of Follow-up":''
-                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + REPLACE(REPLACE(nd.TypeOfFollowUp,      ''"'',''\"''),CHAR(13)+CHAR(10),'' '') + ''"'' END
+                + CASE WHEN nd.TypeOfFollowUp      IS NULL THEN ''null'' ELSE ''"'' + STRING_ESCAPE(nd.TypeOfFollowUp, ''json'') + ''"'' END
                 + ''}''';
 
             SET @ColSelectSQL = N'
@@ -569,8 +579,7 @@ BEGIN
                 p.ProcessDataId,
                 0,
                 ''"' + pf.FieldName + '": "''
-                    + REPLACE(
-                        REPLACE(
+                    + STRING_ESCAPE(
                             ISNULL(
                                 CASE
                                     WHEN ''' + pf.FieldName + ''' LIKE ''%Date%''
@@ -578,9 +587,7 @@ BEGIN
                                         THEN CONVERT(VARCHAR(10), CONVERT(DATETIME, p.' + QUOTENAME(pf.FieldName) + '), 121)
                                     ELSE CAST(p.' + QUOTENAME(pf.FieldName) + ' AS NVARCHAR(MAX))
                                 END,
-                            ''''),
-                        ''"'', ''"''),
-                        CHAR(13) + CHAR(10), '' '')
+                            ''''), ''json'')
                     + ''"'',
                 ' + CAST(pf.DisplayOrder AS NVARCHAR(10)) + '
             FROM ' + QUOTENAME(@TableName) + ' p WITH (NOLOCK)
